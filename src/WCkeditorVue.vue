@@ -9,6 +9,7 @@
             :disabled="!editable"
             @input="function(v){$emit('input',v)}"
             @ready="onReady"
+            @error="function(err){$emit('error',err)}"
         ></ckcmp-editor>
 
     </div>
@@ -100,10 +101,12 @@ else {
 
 
 /**
- * @vue-prop {String} [value=''] 輸入富文本字串，預設為''
+ * @vue-prop {String} [value=''] 輸入富文本字串，預設為''；編輯器於掛載後非同步建立，建立完成之前改變者於就緒時以當時之值套用
  * @vue-prop {Object} [settings={}] 輸入ckeditor設定物件，預設值詳見原始碼
  * @vue-prop {Number} [height=250] 輸入高度數字，單位為px，預設為250
  * @vue-prop {Boolean} [editable=true] 輸入是否允許編輯，預設true
+ * @vue-event {String} input 編輯器內容改變時發射，帶出當前之富文本字串，供v-model接收；連續改變(各次間隔未滿300毫秒)時首次立即發射，其後於停止改變滿300毫秒時發射最後之內容；使用者於頁面任何位置按下滑鼠、觸控、點擊，或按下Ctrl、Alt、Meta組合鍵、Esc、Enter、Tab時立即發射，先於頁面之處理函數
+ * @vue-event {Error} error 編輯器建立失敗時發射，帶出錯誤物件，此時元件內沒有編輯器；console另有固定文字，不含錯誤內容
  */
 export default {
     components: {
@@ -116,7 +119,7 @@ export default {
         },
         settings: {
             type: Object,
-            default: () => {},
+            default: () => ({}),
         },
         height: {
             type: Number,

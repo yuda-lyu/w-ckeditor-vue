@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="zh-tw">
+<head>
+    <meta http-equiv="content-type" content="text/html; charset=UTF-8" />
+    <title>host for e2e</title>
+    <!--
+        宿主頁: 扮演使用端之父層頁面, 以真 CKEditor(distCK)、真 Vue 2.7 與自 src 打包之元件(由測試端路由 ../dist/w-ckeditor-vue.umd.js 供應)組成
+        window.__host 由測試端於載入前注入:
+          content、content2、editable、height、show、second、settings: 宿主之初始資料
+          onMounted: 掛載當下(各編輯器皆已開始建立而尚未完成)依序執行之改變, 每項為要指定之資料物件; 項與項之間隔一次畫面更新
+          seq: 按鈕「依序改值」之改變, 格式同 onMounted
+          failCreate: true 時給入初始化時拋錯之外掛, 使真 CKEditor 建立失敗(外掛於建構時拋錯者, CKEditor 自身會另記一則 console, 故不用)
+          drafts、keep: 多筆資料({ a, b })以 :key 切換而 v-model 綁 drafts[id]; keep 為 true 時置於 keep-alive 內
+          failDestroy: true 時使各編輯器實例之 destroy() 回傳拒絕之 Promise(仍執行原銷毀)
+        記錄: window.__eds 各編輯器之 { state, editor }; window.__ev 宿主收到之事件、關閉之起訖與存檔之內容, 依發生順序
+              window.__atAct 每次按下滑鼠、Ctrl 組合鍵(含 Ctrl 本身)或 Esc 之當下(先於元件之處理)宿主之資料, 供判定當時是否有尚未送出之內容
+    -->
+    <script src="../../distCK/ckeditor.js"></script>
+    <script src="../../node_modules/vue/dist/vue.js"></script>
+    <script src="../dist/w-ckeditor-vue.umd.js"></script>
+</head>
+<body style="font-family:'Microsoft JhengHei'; margin:20px;">
+
+    <div id="app">
+        <div style="margin-bottom:10px;">
+            <button type="button" id="btnShow" @click="toggle">開啟或關閉編輯器</button>
+            <button type="button" id="btnEditable" @click="editable=!editable">切換可否編輯</button>
+            <button type="button" id="btnSeq" @click="run(host.seq)">依序改值</button>
+            <button type="button" id="btnSave" @click="save">存檔</button>
+            <button type="button" id="btnHeight" @click="height=150">高度改為 150</button>
+        </div>
+        <div id="edA" v-if="show">
+            <w-ckeditor-vue :value="content" :editable="editable" :height="height" v-bind="extra" @input="onInput" @error="onError"></w-ckeditor-vue>
+        </div>
+        <div id="edB" v-if="second" style="margin-top:10px;">
+            <w-ckeditor-vue v-model="content" :height="100"></w-ckeditor-vue>
+        </div>
+        <div id="edD" v-if="drafts" style="margin-top:10px;">
+            <button type="button" id="btnA" @click="id='a'">草稿 A</button>
+            <button type="button" id="btnB" @click="id='b'">草稿 B</button>
+            <keep-alive v-if="keep">
+                <w-ckeditor-vue :key="id" v-model="drafts[id]" :height="100"></w-ckeditor-vue>
+            </keep-alive>
+            <w-ckeditor-vue v-else :key="id" v-model="drafts[id]" :height="100"></w-ckeditor-vue>
+        </div>
+        <pre id="out">{{content}}</pre>
+    </div>
+
+    <script>
+        Vue.config.productionTip = false
+        Vue.config.devtools = false
+
+        let host = window.__host || {}
+        window.__eds = []
+        window.__ev = []
+        window.__atAct = []
+        for (let name of ['pointerdown', 'keydown']) {
+            window.addEventListener(name, (e) => {
+                if (name === 'pointerdown' || e.ctrlKey || e.key === 'Escape') {
+                    window.__atAct.push(JSON.stringify([window.__vm.content, window.__vm.drafts]))
+                }
+            }, true)
+        }
+
+        //記錄各編輯器實例, 不改變建立之行為
+        let createRaw = window.ClassicEditor.create
+        window.ClassicEditor.create = function(el, cfg) {
+            let r = { state: 'creating', editor: null }
+            window.__eds.push(r)
+            let c = Object.assign({}, cfg)
+            if (host.failCreate) {
+                c.extraPlugins = [class BadPlugin {
+                    init() {
+                        throw new Error('CANARY-CREATE')
+                    }
+                }]
+            }
+            return createRaw.call(window.ClassicEditor, el, c).then((editor) => {
+                r.state = 'ready'
+                r.editor = editor
+                if (host.failDestroy) {
+                    let destroyRaw = editor.destroy.bind(editor)
+                    editor.destroy = () => destroyRaw().then(() => {
+                        throw new Error('CANARY-DESTROY')
+                    })
+                }
+                return editor
+            }, (err) => {
+                r.state = 'failed'
+                throw err
+            })
+        }
+
+        Vue.component('w-ckeditor-vue', window['w-ckeditor-vue'])
+
+        window.__vm = new Vue({
+            data: {
+                host: Object.freeze(host),
+                content: host.content === undefined ? '<p>A</p>' : host.content,
+                editable: host.editable !== false,
+                height: host.height || 200,
+                show: host.show !== false && !host.drafts,
+                second: host.second === true,
+                drafts: host.drafts ? Object.assign({}, host.drafts) : null,
+                id: 'a',
+                keep: host.keep === true,
+                extra: host.settings ? { settings: host.settings } : {},
+            },
+            mounted: function() {
+                this.run(this.host.onMounted)
+                //Esc 關閉編輯器(如編輯視窗), 於捕獲階段先於編輯器處理
+                document.addEventListener('keydown', (e) => {
+                    if (e.key === 'Escape' && this.show) {
+                        this.toggle()
+                    }
+                }, true)
+                //Ctrl+S 存檔
+                document.addEventListener('keydown', (e) => {
+                    if (e.ctrlKey && e.key === 's') {
+                        e.preventDefault()
+                        this.save()
+                    }
+                })
+            },
+            methods: {
+                run: async function(changes) {
+                    for (let chg of changes || []) {
+                        Object.assign(this, chg)
+                        await this.$nextTick()
+                    }
+                },
+                toggle: function() {
+                    if (this.show) {
+                        window.__ev.push(['closing', this.content])
+                        this.show = false
+                        this.$nextTick(() => {
+                            window.__ev.push(['closed', this.content])
+                        })
+                    }
+                    else {
+                        this.show = true
+                    }
+                },
+                save: function() {
+                    window.__ev.push(['save', this.content])
+                },
+                onInput: function(v) {
+                    window.__ev.push(['input', v])
+                    this.content = v
+                },
+                onError: function(err) {
+                    window.__ev.push(['error', err instanceof Error, String(err && err.message)])
+                },
+            },
+        }).$mount('#app')
+    </script>
+
+</body>
+</html>

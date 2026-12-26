@@ -25,7 +25,7 @@ A wrapper for @ckeditor/ckeditor5-vue.
 
 | 名稱 | 參數 | 說明 |
 | --- | --- | --- |
-| WCkeditorVue | [value], [settings], [height], [editable] |  |
+| WCkeditorVue | [value], [settings], [height], [editable] | 事件:input、error |
 
 <!-- wpt:api:end -->
 
@@ -115,6 +115,31 @@ export default {
 }
 </script>
 ```
+
+編輯器於掛載後非同步建立。`value`、`height`、`editable` 於建立完成之前後皆可改變,就緒時以當時之值套用;`settings` 只於掛載時讀取。元件送出兩種事件:
+
+| 事件 | 參數 | 說明 |
+| --- | --- | --- |
+| `input` | HTML 字串 | 內容改變時送出,供 `v-model` 接收;連續改變時首次立即送出,其後於停止改變滿 300 毫秒時送出最後之內容。使用者於頁面任何位置按下滑鼠、觸控、點擊,或按下 Ctrl、Alt、Meta 組合鍵、Esc、Enter、Tab 時立即送出,故存檔、切換、關閉之處理函數讀到之值為最後之內容 |
+| `error` | 錯誤物件 | 編輯器建立失敗時送出,此時元件內沒有編輯器。本套件於 console 只記固定文字,需要錯誤內容者由本事件取得(CKEditor 自身另有之 console 輸出不在此限) |
+
+```vue
+<w-ckeditor-vue v-model="content" :editable="editable" @error="onError"></w-ckeditor-vue>
+```
+
+以 `:key` 於多筆資料間切換(如 `:key="id" v-model="drafts[id]"`)時,內容只寫入原本那一筆。由程式(計時器、推播等,沒有使用者操作)切換或關閉者,最後不足 300 毫秒之連續輸入可能尚未送出而遺失;置於 `<keep-alive>` 內者,於重新顯示時補送。
+
+## Breaking changes
+
+版本晚於 2.0.32:
+
+- **使用者操作時立即送出最後之內容**:原本連續輸入中(各次間隔未滿 300 毫秒)即點擊存檔、切換或關閉時,父層讀到的是該次連續輸入中第一次改變之內容。現在使用者按下滑鼠、觸控、點擊,或按下 Ctrl、Alt、Meta 組合鍵、Esc、Enter、Tab 時,先以 `input` 送出最後之內容,才輪到頁面之處理函數。
+- **`<keep-alive>` 停用期間不送出 `input`**:原本停用後 300 毫秒內仍會送出,`v-model="drafts[id]"` 者會寫入切換後之另一筆;現在於重新顯示時才送出。
+- **建立失敗之錯誤改由 `error` 事件取得**:原本將錯誤物件印於 console,現在只印固定文字 `[w-ckeditor-vue] can not create editor`,錯誤物件由 `error` 事件帶出。
+- **外部改變 `value` 後,編輯器內容恆為最後之 `value`**:原本於 300 毫秒內改回前一次之值(含 `''`)時,畫面停在中間之值。`null` 等非字串視同 `''`,原本不生效;`null` 與 `''` 互換不算改變。
+- **就緒時套用 `value` 失敗者,編輯器隨即銷毀**:畫面不留內容不符之編輯器,並送出 `error`。
+- **編輯器建立完成之前改變 `value`、`editable` 或銷毀元件**:原本改變時拋錯且不生效、銷毀後編輯器實例仍留存;現在就緒時以當時之值套用,已銷毀者立即銷毀其實例且不送出事件。
+- **`settings` 未給時之屬性值為 `{}`**:原為 `undefined`;採用內建設定之行為不變。
 
 ## Documentation
 To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-ckeditor-vue/module-WCkeditorVue.html).
